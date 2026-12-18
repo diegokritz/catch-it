@@ -395,40 +395,173 @@ function paintTvArena(w,h,r,hidden){
  // Let the creature travel visibly across the margin; canvas clips at the physical display edge.
  if(!hidden)creature();
 }
+const motionProfiles={mouse:[1.15,8,.22,.12],spider:[.85,6,.35,.09],bird:[1.8,2.8,.6,0],fly:[1.45,10,.8,.04],gecko:[1.12,4.4,.45,.18],butterfly:[.72,2.5,.9,0],bee:[1.12,4.8,.85,0],caterpillar:[.25,2.4,.12,.05],laser:[1,0,0,0],tennis:[1.05,1.5,.2,0]};
+let motion=null,tennisImpact=0;
+// A virtual laser has no inertia: straight sweeps, fast corners and tiny pauses.
+function laserPace(W,H){return Math.min(W,H)*(.55+speed*.18);}
+function laserStep(dt,W,H,size,m){
+ if(m.laserPause>0){m.laserPause=Math.max(0,m.laserPause-dt);return;}
+ const margin=Math.min(size*13/80+6,W*.18,H*.18);
+ const left=margin,right=W-margin,top=margin,bottom=H-margin,minDistance=Math.min(W,H)*.22;
+ if(!m.laserTarget){
+  let best=null,bestDistance=-1;
+  // Choose a new destination inside the arena, rejecting very short sweeps.
+  for(let i=0;i<12;i++){
+   const q=[left+Math.random()*(right-left),top+Math.random()*(bottom-top)];
+   const d=Math.hypot(q[0]-x,q[1]-y);
+   if(d>bestDistance){best=q;bestDistance=d;}
+   if(d>=minDistance){best=q;break;}
+  }
+  m.laserTarget=best;m.laserRate=.9+Math.random()*.25;
+ }
+ const dx=m.laserTarget[0]-x,dy=m.laserTarget[1]-y,d=Math.hypot(dx,dy);
+ const step=Math.min(d,laserPace(W,H)*m.laserRate*dt);
+ if(d>0){x+=dx/d*step;y+=dy/d*step;}
+ if(d<=step+.001){
+  x=m.laserTarget[0];y=m.laserTarget[1];m.laserTarget=null;
+  m.laserPause=Math.random()<.34?.06+Math.random()*.22:0;
+ }
+}
+function autoStepInArena(dt,W,H,size){
+ const p=motionProfiles[cfg.animal]||motionProfiles.mouse;
+ if(!motion){motion={heading:Math.random()*Math.PI*2,clock:0,left:0,turn:0,pace:0,rest:0};}
+ const m=motion; m.clock+=dt; m.left-=dt;
+ const gap=size*2+20, rates={mouse:12,spider:15,bird:9,fly:6,gecko:15,butterfly:11,bee:8,caterpillar:30,laser:8,tennis:12};
+ function outside(side){return side===0?[-gap,H*(.15+Math.random()*.7)]:side===1?[W+gap,H*(.15+Math.random()*.7)]:side===2?[W*(.15+Math.random()*.7),-gap]:[W*(.15+Math.random()*.7),H+gap];}
+ if(m.nextExit===undefined)m.nextExit=m.clock+rates[cfg.animal]*(.7+Math.random()*.6);
+ if(!m.excursion&&m.clock>=m.nextExit){m.side=Math.floor(Math.random()*4);m.target=outside(m.side);m.edgeGap=gap;m.excursion='exit';if(cfg.animal==='laser'){m.laserTarget=null;m.laserPause=0;}}
+ if(m.excursion==='wait'){if(m.clock<m.until)return;const side=(m.side+1+Math.floor(Math.random()*3))%4;[x,y]=outside(side);m.edgeGap=gap;m.target=[W*(.3+Math.random()*.4),H*(.3+Math.random()*.4)];m.excursion='enter';a=Math.atan2(m.target[1]-y,m.target[0]-x);}
+ if(m.excursion){const dx=m.target[0]-x,dy=m.target[1]-y,d=Math.hypot(dx,dy),step=Math.min(d,Math.max(45,cfg.animal==='laser'?laserPace(W,H):Math.min(W,H)*(.1+speed*.075)*p[0])*dt);if(d>0){x+=dx/d*step;y+=dy/d*step;}if(d<=step+.01){if(m.excursion==='exit'){m.excursion='wait';m.until=m.clock+(cfg.animal==='laser'?.18+Math.random()*.4:1+Math.random()*2);}else{m.excursion=null;m.heading=a;m.nextExit=m.clock+rates[cfg.animal]*(.7+Math.random()*.6);}}return;}
+
+ if(cfg.animal==='laser'){laserStep(dt,W,H,size,m);return;}
+
+ if(cfg.animal==='tennis'){
+  const edge=Math.min(size*.43+3,W*.24,H*.24);
+  const pace=Math.min(W,H)*(.16+speed*.085);
+  x+=Math.cos(m.heading)*pace*dt;y+=Math.sin(m.heading)*pace*dt;
+  let bounced=false;if(x<edge){x=2*edge-x;m.heading=Math.PI-m.heading;bounced=true;}
+  else if(x>W-edge){x=2*(W-edge)-x;m.heading=Math.PI-m.heading;bounced=true;}
+  if(y<edge){y=2*edge-y;m.heading=-m.heading;bounced=true;}
+  else if(y>H-edge){y=2*(H-edge)-y;m.heading=-m.heading;bounced=true;}
+  x=Math.max(edge,Math.min(W-edge,x));y=Math.max(edge,Math.min(H-edge,y));if(bounced)tennisImpact++;return;
+ }
+
+ if(m.left<=0){m.left=.65+Math.random()*1.8;m.turn=(Math.random()<.5?-1:1)*p[1]*(.25+Math.random()*.65);m.pace=.65+Math.random()*.65;m.rest=Math.random()<p[3]*2?.25+Math.random()*.55:0;}
+ m.rest=Math.max(0,m.rest-dt);
+ const base=Math.min(W,H)*(.10+speed*.075)*p[0];
+ const margin=Math.min(size*.7+8,W*.25,H*.25);
+ const edge=Math.max(1,margin*1.8);
+ let ex=Math.max(0,(edge-x)/edge)-Math.max(0,(x-W+edge)/edge),ey=Math.max(0,(edge-y)/edge)-Math.max(0,(y-H+edge)/edge);
+ let turn=m.turn*p[2]+Math.sin(m.clock*(cfg.animal==='fly'?9:2.1))*p[1]*(1-p[2]);
+ if(cfg.animal==='caterpillar')turn*=.45;
+ if(ex||ey){let target=Math.atan2(ey,ex),delta=Math.atan2(Math.sin(target-m.heading),Math.cos(target-m.heading));turn=delta*p[1]*1.8;}
+ m.heading+=turn*dt;
+ const pulse=cfg.animal==='caterpillar'?.65+.35*Math.sin(m.clock*5):1;
+ const desired=m.rest>0?0:base*m.pace*pulse;
+ m.paceSpeed=(m.paceSpeed||0)+(desired-(m.paceSpeed||0))*Math.min(1,dt*7);
+ x=Math.max(margin,Math.min(W-margin,x+Math.cos(m.heading)*m.paceSpeed*dt));
+ y=Math.max(margin,Math.min(H-margin,y+Math.sin(m.heading)*m.paceSpeed*dt));
+}
+
+// Background handoff: the TV simulates the same movement in the sender's virtual arena.
+const HANDOFF_MS=1500, DISCONNECTED_GRACE_MS=30*60*1000;
+let backgroundMotion=null,lastSource=null,rejoin=null,speed=3,noSendersSince=null,lastSenderCheck=-Infinity;
+function bounded(v,lo,hi,fallback){return Number.isFinite(v)?Math.max(lo,Math.min(hi,v)):fallback;}
+function handoffCapable(s){return s&&s.handoff===1&&(s.mode==='auto'||s.mode==='manual');}
+function checkSenderConnection(now){
+ if(now-lastSenderCheck<1000)return;lastSenderCheck=now;
+ if(!castReceiver||typeof castReceiver.getSenders!=='function')return;
+ try{if(castReceiver.getSenders().length>0)noSendersSince=null;else if(noSendersSince===null)noSendersSince=now;}catch(e){}
+}
+function startBackground(s,now){
+ const aw=bounded(s.arenaWidth,80,4096,360),ah=bounded(s.arenaHeight,80,4096,640);
+ const sprite=bounded(s.size,.01,.75,.18)*Math.min(aw,ah);
+ const hidden=s.hidden===true||(s.x===-3&&s.y===-3),gap=sprite*2+20;
+ const sx=hidden?aw/2:bounded(s.x,-gap/aw,1+gap/aw,.5)*aw;
+ const sy=hidden?ah/2:bounded(s.y,-gap/ah,1+gap/ah,.5)*ah;
+ const heading=bounded(s.angle,-1e7,1e7,0);
+ const seed={heading,clock:0,left:0,turn:0,pace:1,rest:0,paceSpeed:bounded(s.vel,0,2000,0)};
+ if(hidden){seed.side=Math.floor(Math.random()*4);seed.excursion='wait';seed.until=.6;seed.edgeGap=gap;seed.nextExit=10;}
+ return {key:[s.animal,aw,ah,s.size].join('|'),aw,ah,sprite,x:sx,y:sy,a:heading,phase:bounded(s.phase,-1e10,1e10,0),vel:0,turnFlex:bounded(s.turnFlex,-1,1,0),impact:bounded(s.impact,0,1e9,0),motion:seed,last:now};
+}
+function stepBackground(s,now,arena,w,h){
+ const aw=bounded(s.arenaWidth,80,4096,360),ah=bounded(s.arenaHeight,80,4096,640),key=[s.animal,aw,ah,s.size].join('|');
+ if(!backgroundMotion||backgroundMotion.key!==key)backgroundMotion=startBackground(s,now);
+ const m=backgroundMotion,saved=[x,y,a,phase,vel,turnFlex,size,motion,tennisImpact,speed];
+ let result;
+ try{
+  [x,y,a,phase,vel,turnFlex,size,motion,tennisImpact,speed]=[m.x,m.y,m.a,m.phase,m.vel,m.turnFlex,m.sprite,m.motion,m.impact,bounded(s.speed,1,9,3)];
+  let dt=Math.max(0,Math.min(.05,(now-m.last)/1000));m.last=now;
+  let ox=x,oy=y,waiting=motion&&motion.excursion==='wait';
+  autoStepInArena(dt,m.aw,m.ah,size);
+  if(waiting&&motion.excursion==='enter'){ox=x;oy=y;}
+  const dx=x-ox,dy=y-oy,d=Math.hypot(dx,dy);
+  let rotation=0;if(d>.001){let target=Math.atan2(dy,dx),delta=Math.atan2(Math.sin(target-a),Math.cos(target-a));rotation=delta*Math.min(1,dt*(cfg.animal==='gecko'?12:18));a+=rotation;}
+  turnFlex+=(Math.max(-1,Math.min(1,rotation/Math.max(dt,.001)/4))-turnFlex)*Math.min(1,dt*7);
+  vel=d/Math.max(dt,.001);
+  phase+=dt*(cfg.animal==='bird'?(vel>3?Math.PI*2*5.8:0):cfg.animal==='gecko'?(vel>3?Math.min(24,8+vel*.08):0):Math.min(48,vel*.18));
+  Object.assign(m,{x,y,a,phase,vel,turnFlex,impact:tennisImpact,motion});
+  const hidden=motion&&motion.excursion==='wait',gap=motion&&motion.edgeGap||size*2+20;
+  function edge(p,len){return p<0?-Math.min(1,-p/gap):p>len?Math.min(1,(p-len)/gap):0;}
+  const nx=x/m.aw,ny=y/m.ah,ts=bounded(s.size,.01,.75,.18)*Math.min(w,h);
+  result={x:tvAxis(nx,edge(x,m.aw),arena.left,arena.width,w,ts),y:tvAxis(ny,edge(y,m.ah),arena.top,arena.height,h,ts),nx,ny,a,phase,vel,turnFlex,impact:tennisImpact,hidden:!!hidden,size:ts};
+ }finally{[x,y,a,phase,vel,turnFlex,size,motion,tennisImpact,speed]=saved;}
+ return result;
+}
 function render(){
  let w=innerWidth,h=innerHeight,now=performance.now();
  if(c.width!==w||c.height!==h){c.width=w;c.height=h;lastRenderPose=null;}
- const live=state&&state.active&&now-lastPacket<STALE_MS;
+ checkSenderConnection(now);
+ const enhanced=handoffCapable(state),hasLease=enhanced&&(noSendersSince===null||now-noSendersSince<DISCONNECTED_GRACE_MS);
+ const live=state&&state.active&&(hasLease||(!enhanced&&now-lastPacket<STALE_MS));
  if(live){
   idleSince=null;wait.style.display='none';Object.assign(cfg,state);
-  const arena=tvArena(w,h);
-  size=state.size*Math.min(w,h);a=state.angle;vel=state.vel;
-  turnFlex=Number.isFinite(state.turnFlex)?Math.max(-1,Math.min(1,state.turnFlex)):0;
-  phase=state.phase+(state.animal==='bird'&&vel>3&&Number.isFinite(state.phaseRate)?Math.max(0,Math.min(40,state.phaseRate))*Math.max(0,Math.min(.07,(now-lastPacket)/1000)):0);
-  const hidden=state.hidden===true||(state.x===-3&&state.y===-3);
-  x=tvAxis(state.x,state.edgeX,arena.left,arena.width,w,size);
-  y=tvAxis(state.y,state.edgeY,arena.top,arena.height,h,size);
-  // Position and visual configuration, not animation frames or incoming packet count,
-  // determine whether the screen is static. Ordinary motion restores the image.
+  const arena=tvArena(w,h),parked=enhanced&&(state.background===true||now-lastPacket>=HANDOFF_MS);
+  const source=parked?(state.mode==='auto'?'auto':'manual'):'phone';
+  // Wake a static manual image on return, even before the user touches it.
+  if(source!==lastSource){staticSince=null;motionKey=null;}
+  let hidden,nx,ny,impact;
+  if(source==='auto'){
+   const p=stepBackground(state,now,arena,w,h);
+   ({x,y,a,phase,vel,turnFlex,hidden,size,nx,ny,impact}=p);rejoin=null;
+  }else{
+   if(lastSource==='auto'&&source==='phone'&&backgroundMotion){
+    // A brief interpolation avoids a large teleport when the sender wakes at its last position.
+    const priorHidden=backgroundMotion.motion?.excursion==='wait';
+    if(!priorHidden&&!state.hidden&&x>=0&&x<=w&&y>=0&&y<=h&&state.x>=0&&state.x<=1&&state.y>=0&&state.y<=1)rejoin={x,y,start:now};
+    soundEngine.stop();
+   }
+   backgroundMotion=null;
+   size=state.size*Math.min(w,h);a=state.angle;vel=source==='manual'?0:state.vel;
+   turnFlex=Number.isFinite(state.turnFlex)?Math.max(-1,Math.min(1,state.turnFlex)):0;
+   phase=state.phase+(source==='phone'&&state.animal==='bird'&&vel>3&&Number.isFinite(state.phaseRate)?Math.max(0,Math.min(40,state.phaseRate))*Math.max(0,Math.min(.07,(now-lastPacket)/1000)):0);
+   hidden=state.hidden===true||(state.x===-3&&state.y===-3);
+   nx=state.x;ny=state.y;impact=state.impact;
+   x=tvAxis(nx,state.edgeX,arena.left,arena.width,w,size);y=tvAxis(ny,state.edgeY,arena.top,arena.height,h,size);
+   if(rejoin){const f=Math.min(1,(now-rejoin.start)/450);if(f>=1||source!=='phone'||hidden)rejoin=null;else{const q=f*f*(3-2*f);x=rejoin.x+(x-rejoin.x)*q;y=rejoin.y+(y-rejoin.y)*q;}}
+  }
+  lastSource=source;
   const key=[cfg.animal,cfg.style,cfg.bg,cfg.color,Math.round(x),Math.round(y),size].join('|');
   if(key!==motionKey||staticSince===null){motionKey=key;staticSince=now;}
   const stationaryFor=now-staticSince;
   if(stationaryFor>=STATIC_BLANK_MS){
    blackScreen('protected');soundEngine.stop();
-   if(stationaryFor>=STATIC_STOP_MS)stopReceiver();
+   // Keep active modern sessions connected even when manual play is parked.
+   if(!enhanced&&stationaryFor>=STATIC_STOP_MS)stopReceiver();
   }else{
    const pose=[w,h,cfg.animal,cfg.style,cfg.bg,cfg.color,x,y,a,size,phase,turnFlex,vel>3,hidden].join('|');
    if(pose!==lastRenderPose){paintTvArena(w,h,arena,hidden);lastRenderPose=pose;}
-   const enabled=state.sound===true&&Number.isFinite(state.volume)&&now-lastPacket<1500;
+   const enabled=state.sound===true&&Number.isFinite(state.volume)&&source!=='manual'&&!hidden&&(source==='auto'||now-lastPacket<1500);
    if(enabled&&now-lastUnlock>1000){lastUnlock=now;soundEngine.unlock();}
-   soundEngine.tick(enabled,state.volume,cfg.animal,vel>3,state.x,state.y,state.impact);
+   soundEngine.tick(enabled,state.volume,cfg.animal,vel>3,nx,ny,impact);
   }
  }else{
-  staticSince=null;motionKey=null;
+  if(state&&state.active&&enhanced&&!hasLease){stopReceiver();}
+  backgroundMotion=null;rejoin=null;lastSource=null;staticSince=null;motionKey=null;
   if(idleSince===null)idleSince=now;
   soundEngine.stop();wait.style.display='grid';blackScreen('idle');
   const slot=Math.floor((now-idleSince)/WAIT_MOVE_MS)%5;
-  if(slot!==waitSlot){waitSlot=slot;const positions=[[0,0],[-15,-16],[15,-16],[15,16],[-15,16]];const p=positions[slot];waitText.style.transform='translate('+p[0]+'vw,'+p[1]+'vh)';}
+  if(slot!==waitSlot){waitSlot=slot;const positions=[[0,0],[-15,-16],[15,-16],[-15,16],[15,16]];const p=positions[slot];waitText.style.transform='translate('+p[0]+'vw,'+p[1]+'vh)';}
   if(now-idleSince>=IDLE_STOP_MS){wait.style.display='none';stopReceiver();}
  }
  requestAnimationFrame(render);
@@ -437,8 +570,10 @@ render();
 if(window.cast&&cast.framework){
  castReceiver=cast.framework.CastReceiverContext.getInstance();
  castReceiver.addCustomMessageListener('urn:x-cast:com.catchit.game',e=>{
-  try{state=typeof e.data==='string'?JSON.parse(e.data):e.data;lastPacket=performance.now();}catch(err){}
+  try{state=typeof e.data==='string'?JSON.parse(e.data):e.data;lastPacket=performance.now();noSendersSince=null;}catch(err){}
  });
- castReceiver.start();
+ const options=new cast.framework.CastReceiverOptions();
+ options.disableIdleTimeout=true;
+ castReceiver.start(options);
 }
 </script></html>
